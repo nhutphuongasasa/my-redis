@@ -5,7 +5,7 @@ import (
 	"net"
 )
 
-type Handler func(*Value) *Value
+type Handler func(*Value, *AppState) *Value
 
 var Handlers = map[string]Handler{
 	"COMMAND": command,
@@ -13,9 +13,10 @@ var Handlers = map[string]Handler{
 	"SET":     set,
 }
 
-func handle(conn net.Conn, v *Value) {
+func handle(conn net.Conn, v *Value, state *AppState) {
 	cmd := v.array[0].bulk
 
+	//kiem tra xem la lenh gi set hay get hay command
 	handler, ok := Handlers[cmd]
 
 	if !ok {
@@ -25,16 +26,17 @@ func handle(conn net.Conn, v *Value) {
 		return
 	}
 
-	reply := handler(v)
+	reply := handler(v, state)
 	w := NewWriter(conn)
 	w.Write(reply)
+	w.Flush()
 }
 
 /*
 * redis-cli se thu hien request voi lenh ["GET", "name"]
 * nen can phai lau name keim tra trong db xem co khong de tra ve
  */
-func get(v *Value) *Value {
+func get(v *Value, state *AppState) *Value {
 	args := v.array[1:]
 
 	if len(args) != 1 {
@@ -57,7 +59,7 @@ func get(v *Value) *Value {
 /*
 *cung tuong tu nhu getnhung se co them ["GET", "name", "value"]
  */
-func set(v *Value) *Value {
+func set(v *Value, state *AppState) *Value {
 	args := v.array[1:]
 
 	if len(args) != 2 {
@@ -69,6 +71,11 @@ func set(v *Value) *Value {
 
 	DB.mu.Lock()
 	DB.store[key] = val
+
+	if state.conf.aofEnable {
+		log.Println("saving AOF record")
+		state.aof.w.Write(v)
+	}
 	DB.mu.Unlock()
 
 	return &Value{
@@ -77,7 +84,7 @@ func set(v *Value) *Value {
 	}
 }
 
-func command(v *Value) *Value {
+func command(v *Value, state *AppState) *Value {
 	return &Value{
 		typ: STRING,
 		str: "OKE",

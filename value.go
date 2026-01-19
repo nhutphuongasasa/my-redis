@@ -29,6 +29,7 @@ type Value struct {
 *thuc hien lay phan tu  thu 1 torng buf la de xac dinh xem co bao nhieu phan tu cua array
  */
 func (v *Value) readArray(reader *bufio.Reader) error {
+	//choi doi cho den khi co du lieu di vao
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		return err

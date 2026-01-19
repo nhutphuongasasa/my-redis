@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log"
 )
 
 type Writer struct {
@@ -16,10 +17,13 @@ func NewWriter(writer io.Writer) *Writer {
 	}
 }
 
-func (w *Writer) Write(v *Value) {
-	var reply string
-
+func (w *Writer) Deserialize(v *Value) (reply string) {
 	switch v.typ {
+	case ARRAY:
+		reply = fmt.Sprintf("*%d\r\n", len(v.array))
+		for _, sub := range v.array {
+			reply += w.Deserialize(&sub)
+		}
 	case STRING:
 		reply = fmt.Sprintf("%s%s\r\n", v.typ, v.str)
 
@@ -32,10 +36,22 @@ func (w *Writer) Write(v *Value) {
 	case NULL:
 		//-1 la khong ton tai
 		reply = "$-1\r\n"
+	default:
+		log.Println("Invalid typ received")
 	}
 
+	return reply
+}
+
+func (w *Writer) Write(v *Value) {
+
+	reply := w.Deserialize(v)
 	//chuey bien byte sang thuc hien system call
 	w.writer.Write([]byte(reply))
-	//ep kieu sang buffer thuc hien system call write ngay lap tuc
+	w.Flush()
+}
+
+// ep kieu sang buffer thuc hien system call write ngay lap tuc
+func (w *Writer) Flush() {
 	w.writer.(*bufio.Writer).Flush()
 }

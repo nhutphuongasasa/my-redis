@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"time"
 )
 
 /*
@@ -32,7 +33,14 @@ mylist\r\n    <-- "Nội dung là mylist"
 
 func main() {
 	log.Println("reading redis config")
-	readConf("./redis.conf")
+	conf := readConf("./redis.conf")
+
+	state := NewAppState(conf)
+
+	if conf.aofEnable {
+		log.Println("Syncing AIF records")
+		state.aof.Sync()
+	}
 
 	listen, err := net.Listen("tcp", ":6379")
 
@@ -60,9 +68,36 @@ func main() {
 
 		v.readArray(reader)
 
-		handle(conn, &v)
+		handle(conn, &v, state)
 
-		// conn.Write([]byte("+OK\r\n"))
 	}
 
+}
+
+type AppState struct {
+	conf *Config
+	aof  *Aof
+}
+
+func NewAppState(config *Config) *AppState {
+	state := AppState{
+		conf: config,
+	}
+
+	if config.aofEnable {
+		state.aof = NewAof(config)
+
+		if config.aofFSync == EverySec {
+			go func() {
+				t := time.NewTicker(time.Second)
+				defer t.Stop()
+
+				for range t.C {
+					state.aof.w.Flush()
+				}
+			}()
+		}
+	}
+
+	return &state
 }

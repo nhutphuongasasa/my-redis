@@ -1,0 +1,5 @@
+2 ways
+- AOF (Append Only File)
+
+- RDB
+  - key, values inmemory
