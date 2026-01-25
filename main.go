@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -31,6 +32,8 @@ mylist\r\n    <-- "Nội dung là mylist"
 // ngan chan trueyn cac bien keiu string chu khong phai valuetype
 // ngan can 1 phan nao do cac  bien rac keiustring
 
+var UNIX_IS_EPOCH int64 = -62135596800
+
 func main() {
 	log.Println("reading redis config")
 	conf := readConf("./redis.conf")
@@ -42,6 +45,11 @@ func main() {
 		state.aof.Sync()
 	}
 
+	if len(conf.rdb) > 0 {
+		SyncRDB(*conf)
+		InitRDBTrackers(state)
+	}
+
 	listen, err := net.Listen("tcp", ":6379")
 
 	if err != nil {
@@ -50,33 +58,60 @@ func main() {
 
 	defer listen.Close()
 
-	conn, err := listen.Accept()
+	var wg sync.WaitGroup
+	for {
+		//doi ket noi den va accept neu khong co se ngu dong
+		conn, err := listen.Accept()
 
-	if err != nil {
-		log.Println("Connection is error", err)
-		os.Exit(1)
+		if err != nil {
+			log.Println("Connection is error", err)
+			os.Exit(1)
+		}
+
+		log.Println("Connection is accepted")
+
+		//nhan thong tin tu client ghi vao buffer
+		reader := bufio.NewReader(conn)
+
+		wg.Add(1)
+		go func() {
+			handleConn(conn, reader, state)
+			wg.Done()
+		}()
 	}
 
+	wg.Wait()
+}
+
+func handleConn(conn net.Conn, reader *bufio.Reader, state *AppState) {
+	log.Println("Accepted new connection: ", conn.LocalAddr().String())
 	defer conn.Close()
 
-	reader := bufio.NewReader(conn)
+	c := NewClient(conn)
 
 	for {
 		v := Value{
 			typ: ARRAY,
 		}
 
-		v.readArray(reader)
+		err := v.readArray(reader)
 
-		handle(conn, &v, state)
+		if err != nil {
+			log.Println(err)
+			break
+		}
 
+		handle(c, &v, state)
 	}
 
+	log.Println("Connection closed: ", conn.LocalAddr().String())
 }
 
 type AppState struct {
-	conf *Config
-	aof  *Aof
+	conf          *Config
+	aof           *Aof
+	bgSaveRunning bool
+	dbCopy        map[string]*Key
 }
 
 func NewAppState(config *Config) *AppState {
@@ -100,4 +135,16 @@ func NewAppState(config *Config) *AppState {
 	}
 
 	return &state
+}
+
+type Client struct {
+	conn          net.Conn
+	authenticated bool
+}
+
+func NewClient(conn net.Conn) *Client {
+	return &Client{
+		conn:          conn,
+		authenticated: false,
+	}
 }

@@ -46,7 +46,8 @@ func (aof *Aof) Sync() {
 		}
 
 		blankState := NewAppState(&Config{})
+		blankClient := Client{}
 
-		set(&v, blankState)
+		set(&blankClient, &v, blankState)
 	}
 }

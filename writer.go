@@ -27,6 +27,9 @@ func (w *Writer) Deserialize(v *Value) (reply string) {
 	case STRING:
 		reply = fmt.Sprintf("%s%s\r\n", v.typ, v.str)
 
+	case INTEGER:
+		reply = fmt.Sprintf("%s%d\r\n", v.typ, v.num)
+
 	case BULK:
 		reply = fmt.Sprintf("%s%d\r\n%s\r\n", v.typ, len(v.bulk), v.bulk)
 
@@ -44,11 +47,9 @@ func (w *Writer) Deserialize(v *Value) (reply string) {
 }
 
 func (w *Writer) Write(v *Value) {
-
 	reply := w.Deserialize(v)
 	//chuey bien byte sang thuc hien system call
 	w.writer.Write([]byte(reply))
-	w.Flush()
 }
 
 // ep kieu sang buffer thuc hien system call write ngay lap tuc

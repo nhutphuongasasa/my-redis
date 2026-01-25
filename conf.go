@@ -12,12 +12,14 @@ import (
 // rdb chup lai toan bo du lieu vao 1 file khi thoa man dieu kien sau s giay co it nhat t lan thay doi du lieu
 // Fn la filename
 type Config struct {
-	rdb       []RDBSnapshot
-	dir       string
-	rdbFn     string
-	aofEnable bool
-	aofFn     string
-	aofFSync  FSyncMode
+	rdb         []RDBSnapshot
+	dir         string
+	rdbFn       string
+	aofEnable   bool
+	aofFn       string
+	aofFSync    FSyncMode
+	requirePass bool
+	password    string
 }
 
 func NewConfig() *Config {
@@ -107,5 +109,8 @@ func parseLine(l string, conf *Config) {
 		} else {
 			conf.aofEnable = false
 		}
+	case "requirepass":
+		conf.requirePass = true
+		conf.password = args[1]
 	}
 }
