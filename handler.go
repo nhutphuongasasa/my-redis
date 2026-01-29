@@ -20,18 +20,23 @@ import (
 type Handler func(*Client, *Value, *AppState) *Value
 
 var Handlers = map[string]Handler{
-	"COMMAND": command,
-	"GET":     get,
-	"SET":     set,
-	"DEL":     del,
-	"EXISTS":  exists,
-	"KEYS":    keys,
-	"SAVE":    save,
-	"FLUSHDB": flushdb,
-	"DBSIZE":  dbsize,
-	"AUTH":    auth,
-	"TTL":     ttl,
-	"EXPIRE":  expire,
+	"COMMAND":      command,
+	"GET":          get,
+	"SET":          set,
+	"DEL":          del,
+	"EXISTS":       exists,
+	"KEYS":         keys,
+	"SAVE":         save,
+	"FLUSHDB":      flushdb,
+	"DBSIZE":       dbsize,
+	"AUTH":         auth,
+	"TTL":          ttl,
+	"EXPIRE":       expire,
+	"BGREWRITEAOF": bgerwriteaof,
+	"MULTI":        multi,
+	"EXEC":         _exec,
+	"DISCARD":      discard,
+	"MONITOR":      monitor,
 }
 
 var SafeCMD = []string{
@@ -69,9 +74,28 @@ func handle(client *Client, v *Value, state *AppState) {
 		return
 	}
 
+	if state.tx != nil && cmd != "EXEC" && cmd != "DISCARD" {
+		txCmd := TxCommand{
+			v:       v,
+			handler: handler,
+		}
+		state.tx.cmds = append(state.tx.cmds, &txCmd)
+		w.Write(&Value{typ: STRING, str: "QUEUED"})
+		w.Flush()
+		return
+	}
+
 	reply := handler(client, v, state)
 	w.Write(reply)
 	w.Flush()
+
+	go func(client *Client) {
+		for _, mon := range state.monitors {
+			if mon != client {
+				mon.writeMonitorLog(v)
+			}
+		}
+	}(client)
 }
 
 /*
@@ -87,15 +111,13 @@ func get(client *Client, v *Value, state *AppState) *Value {
 
 	name := args[0].bulk
 
-	DB.mu.RLock()
-	val, ok := DB.store[name]
-	DB.mu.RUnlock()
+	item, ok := DB.Get(name)
 
 	if !ok {
 		return &Value{typ: NULL}
 	}
 
-	if val.Expire.Unix() != UNIX_IS_EPOCH && time.Until(val.Expire).Seconds() <= 0 {
+	if item.Expire.Unix() != UNIX_IS_EPOCH && time.Until(item.Expire).Seconds() <= 0 {
 		DB.mu.Lock()
 		DB.delete(name)
 		DB.mu.Unlock()
@@ -103,7 +125,7 @@ func get(client *Client, v *Value, state *AppState) *Value {
 		return &Value{typ: NULL}
 	}
 
-	return &Value{typ: BULK, bulk: val.V}
+	return &Value{typ: BULK, bulk: item.V}
 }
 
 /*
@@ -128,7 +150,13 @@ func set(client *Client, v *Value, state *AppState) *Value {
 	)
 
 	DB.mu.Lock()
-	DB.Set(key, val)
+	err := DB.Set(key, val, state)
+	if err != nil {
+		return &Value{
+			typ:   ERROR,
+			error: "Error: " + err.Error(),
+		}
+	}
 
 	if state.conf.aofEnable {
 		slog.Info("saving AOF record")
@@ -270,7 +298,7 @@ func bgSave(client *Client, v *Value, state *AppState) *Value {
 		}
 	}
 
-	cp := make(map[string]*Key, len(DB.store))
+	cp := make(map[string]*Item, len(DB.store))
 
 	DB.mu.RLock()
 
@@ -297,7 +325,7 @@ func bgSave(client *Client, v *Value, state *AppState) *Value {
 func flushdb(client *Client, v *Value, state *AppState) *Value {
 	DB.mu.Lock()
 
-	DB.store = map[string]*Key{}
+	DB.store = map[string]*Item{}
 
 	DB.mu.Unlock()
 
@@ -436,4 +464,70 @@ func ttl(c *Client, v *Value, state *AppState) *Value {
 		num: expireSecond,
 	}
 
+}
+
+func bgerwriteaof(c *Client, v *Value, state *AppState) *Value {
+	go func() {
+		DB.mu.RLock()
+		cp := make(map[string]*Item, len(DB.store))
+		maps.Copy(cp, DB.store)
+		DB.mu.RUnlock()
+
+		state.aof.Rewrite(cp)
+	}()
+
+	return &Value{
+		typ: STRING,
+		str: "Background AOF rewriting started",
+	}
+}
+
+// kiem tra xem client nay co dang o torng 1 transaction khac hay khong
+func multi(c *Client, v *Value, state *AppState) *Value {
+	if state.tx != nil {
+		return &Value{typ: ERROR, error: "ERR MULTI calls can not be nested"}
+	}
+
+	state.tx = NewTransaction()
+
+	return &Value{typ: STRING, str: "OK"}
+}
+
+func _exec(c *Client, v *Value, state *AppState) *Value {
+	if state.tx == nil {
+		return &Value{typ: ERROR, error: "ERR EXEC without MULTI"}
+	}
+
+	replies := make([]Value, len(state.tx.cmds))
+	for i, cmd := range state.tx.cmds {
+		//thuc hien cac ham
+		reply := cmd.handler(c, cmd.v, state)
+		replies[i] = *reply
+	}
+
+	reply := Value{
+		typ:   ARRAY,
+		array: replies,
+	}
+
+	state.tx = nil
+
+	return &reply
+}
+
+func discard(c *Client, v *Value, state *AppState) *Value {
+	if state.tx == nil {
+		return &Value{typ: ERROR, error: "ERR DISCARD without MULTI"}
+	}
+
+	state.tx = nil
+	return &Value{typ: STRING, str: "OK"}
+}
+
+func monitor(c *Client, v *Value, state *AppState) *Value {
+	state.monitors = append(state.monitors, c)
+	return &Value{
+		typ: STRING,
+		str: "OK",
+	}
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"path"
 )
@@ -50,4 +52,55 @@ func (aof *Aof) Sync() {
 
 		set(&blankClient, &v, blankState)
 	}
+}
+
+func (aof *Aof) Rewrite(cp map[string]*Item) {
+	var b bytes.Buffer
+	aof.w = NewWriter(&b)
+
+	if err := aof.f.Truncate(0); err != nil {
+		slog.Info(
+			"AOF rewrite - truncate error",
+			"err", err,
+		)
+		return
+	}
+
+	if _, err := aof.f.Seek(0, 0); err != nil {
+		slog.Info(
+			"AOF rewrite - seek error",
+			"err", err,
+		)
+		return
+	}
+
+	fwriter := NewWriter(aof.f)
+	for k, v := range cp {
+		cmd := Value{
+			typ:  BULK,
+			bulk: "SET",
+		}
+		key := Value{
+			typ:  BULK,
+			bulk: k,
+		}
+		val := Value{
+			typ:  BULK,
+			bulk: v.V,
+		}
+
+		arr := Value{
+			typ: ARRAY,
+			array: []Value{
+				cmd, key, val,
+			},
+		}
+		fwriter.Write(&arr)
+	}
+
+	if _, err := b.WriteTo(aof.f); err != nil {
+		slog.Info("AOF rewrite - write buffer error", "err", err)
+	}
+
+	aof.w = NewWriter(aof.f)
 }

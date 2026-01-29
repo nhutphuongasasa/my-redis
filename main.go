@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"time"
 )
 
 /*
@@ -71,23 +70,39 @@ func main() {
 		log.Println("Connection is accepted")
 
 		//nhan thong tin tu client ghi vao buffer
-		reader := bufio.NewReader(conn)
 
 		wg.Add(1)
 		go func() {
-			handleConn(conn, reader, state)
+			handleConn(conn, state)
 			wg.Done()
 		}()
 	}
 
-	wg.Wait()
+	// wg.Wait()
 }
 
-func handleConn(conn net.Conn, reader *bufio.Reader, state *AppState) {
+func handleConn(conn net.Conn, state *AppState) {
 	log.Println("Accepted new connection: ", conn.LocalAddr().String())
 	defer conn.Close()
 
 	c := NewClient(conn)
+	reader := bufio.NewReader(conn)
+
+	defer func() {
+		new := state.monitors[:0]
+		for _, mon := range state.monitors {
+			if mon != c {
+				new = append(new, mon)
+			}
+		}
+
+		state.monitors = new
+	}()
+
+	state.clientCount++
+	defer func() {
+		state.clientCount--
+	}()
 
 	for {
 		v := Value{
@@ -105,46 +120,4 @@ func handleConn(conn net.Conn, reader *bufio.Reader, state *AppState) {
 	}
 
 	log.Println("Connection closed: ", conn.LocalAddr().String())
-}
-
-type AppState struct {
-	conf          *Config
-	aof           *Aof
-	bgSaveRunning bool
-	dbCopy        map[string]*Key
-}
-
-func NewAppState(config *Config) *AppState {
-	state := AppState{
-		conf: config,
-	}
-
-	if config.aofEnable {
-		state.aof = NewAof(config)
-
-		if config.aofFSync == EverySec {
-			go func() {
-				t := time.NewTicker(time.Second)
-				defer t.Stop()
-
-				for range t.C {
-					state.aof.w.Flush()
-				}
-			}()
-		}
-	}
-
-	return &state
-}
-
-type Client struct {
-	conn          net.Conn
-	authenticated bool
-}
-
-func NewClient(conn net.Conn) *Client {
-	return &Client{
-		conn:          conn,
-		authenticated: false,
-	}
 }
